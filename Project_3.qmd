@@ -1,0 +1,233 @@
+---
+title: "Project_3_SDS366_Caroline_Zhuang"
+format:
+  pdf:
+    toc: false
+    number-sections: true
+    colorlinks: true
+---
+
+```{r}
+#| echo: false
+#| message: false
+# !! Do not edit this code chunk !!
+library(tidyverse)
+library(patchwork)
+library(broom)
+library(glue)
+library(colorspace)
+```
+
+**Introduction:** 
+
+This dataset contains data scraped from Wikipedia's list of world expositions. 
+A world's fair, also known as an International Exposition or Expo, is a large
+global exhibition that showcases the achievements of nations. It often serves as 
+a platform to display recent advancements and connect nations. In this dataset, 
+the variables that we will focus on are 
+
+country: which is a qualitative variable describing which country the world fair
+was held in
+
+category: whether the fair was a "World Expo", an exhibition that took place 
+every 5 years and lasted up to 6 months, or a "Specialised Expo", exhibitions 
+that take place between two World Expos and lasting up to 3 months. 
+
+visitors: number of visitors in millions
+
+cost: cost in millions of the country's currency
+
+area: area of the fair in hectares 
+
+attending_countries: amount of countries that attended the fair 
+
+For our purposes, I mutated the data to include a length variable, which is the 
+amount of time in years the fair ran for. 
+
+In this dataset, the variable we are most focused on is the visitors variable. 
+
+
+**Question:**
+
+What factors are associated with the number of visitors a fair has?
+
+**Approach:** 
+
+To answer this question, I first cleaned up the data set to remove any variables 
+that I would not need for my analysis. This includes variables such as theme,
+name_of_exposition, and notables. I also created a variable called length which 
+calculates the length of the fair in years. Afterwards, I created 4 bins for 
+area to make my analysis cleaner and easier to interpret. 
+
+I decided to first make some data visualizations to understand the dataset and 
+the spread of the variables. I wanted to visually see the correlations and 
+relationships between the variables and the visitors variable, which is our main
+focus. I then created a simple linear model to discover the relationships 
+between the other variables and our focus variable, visitors.
+
+Afterwards, I focused on the distribution of visitors among the three 
+countries that hosted the most World’s Fairs. This approach helps reduce 
+variability introduced by countries with only a single fair, which could 
+otherwise skew interpretations or limit generalizability. I applied linear
+models separately to the top three countries that hosted the most World’s Fairs 
+and visualized the relationship between fairground area and number of visitors. 
+By faceting each country, we can clearly see how the relationship between area
+and visitors varies by context. Presenting the models side-by-side allows for 
+direct comparison of slope, strength and significance of the fit. 
+
+
+**Analysis:**
+
+```{r}
+world_fair <- readr::read_csv("https://raw.githubusercontent.com/rfordatascience/tidytuesday/master/data/2024/2024-08-13/worlds_fairs.csv")
+
+# clean up data set a little
+fairs_clean <- world_fair %>%
+  select(-name_of_exposition, -theme, -notables) %>%
+  mutate(length = round((end_year - start_year) + (end_month - start_month)/12, 2)) %>%
+  drop_na()
+
+fairs_clean <- fairs_clean %>%
+  mutate(area_bin = cut(area, breaks = 4, include.lowest = TRUE))
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 10
+#| out-width: "100%"
+# Compound plot 
+
+# Plot A: Visitors vs. Cost
+p1 <- ggplot(fairs_clean, aes(x = cost, y = visitors)) + 
+  geom_point() + 
+  geom_smooth(method = "lm", formula = y~x, se = FALSE, color = "blue") + 
+  labs(
+    title = "Visitors vs. Cost",
+    x = "Cost (in millions of currency)",
+    y = "Visitors (in millions)"
+  )
+
+# Plot B: Visitors vs. Area 
+p2 <- ggplot(fairs_clean, aes(area_bin, visitors)) + 
+  geom_boxplot() + 
+  labs(
+    title = "Visitors by Area",
+    x = "Area (binned, in hectares)",
+    y = "Visitors (in millions)"
+  )
+
+# Plot C: Visitors Distribution
+p3 <- ggplot(fairs_clean, aes(visitors)) + 
+  geom_histogram(fill = "steelblue", bins = 20, center = 10) +
+  labs(
+    title = "Distribution of Visitors",
+    x = "Visitors (in millions)"
+  )
+
+(p1 | p2) / p3 +
+  plot_annotation(tag_levels = "a") &
+  theme_minimal()
+```
+
+```{r}
+#| fig-width: 5
+#| fig-height: 5
+#| out-width: "75%"
+# Linear model
+fairs_model <- lm(visitors ~ category + cost + area + attending_countries + length, data= fairs_clean)
+summary(fairs_model)
+```
+
+```{r}
+#| fig-width: 5
+#| fig-height: 5
+#| out-width: "100%"
+# find top 3 countries with most amount of expos 
+top_3 <- fairs_clean %>%
+  count(country, sort = TRUE) %>%
+  slice_head(n = 3) %>%
+  pull(country)
+
+visitors_top_3 <- fairs_clean %>%
+  filter(country %in% top_3) %>%
+  group_by(country)
+
+colors <- c("#A6CEE3","#FB9A99", "#B2DF8A")
+
+ggplot(visitors_top_3, aes(visitors, country, fill = country)) + 
+  geom_boxplot() +
+  theme(
+    legend.position = "top"
+  ) +
+  coord_flip() +
+  scale_fill_manual(values = colors) +
+  labs(
+    title = "Country vs. Visitors",
+    x = "Country",
+    y = "Visitors (in millions)"
+  )
+```
+
+
+```{r}
+#| fig-width: 5
+#| fig-height: 5
+#| out-width: "100%"
+# since area is the most statistically significant
+fair_fit <- visitors_top_3 %>%
+  nest(data = -country) %>%
+  mutate(
+    fit = map(data, ~lm(visitors ~ area, data =.x)),
+    glance_out = map(fit, glance)
+  ) %>%
+  select(country, glance_out) %>%
+  unnest(cols = glance_out)
+fair_fit
+
+label_data <- fair_fit %>%
+  mutate(
+    rsqr = signif(r.squared, 2),
+    pval = signif(p.value, 2),
+    label = glue("R^2 = {rsqr}, P = {pval}"),
+    visitors = 45, area = 50
+  ) %>%
+  select(country, label, visitors, area)
+
+ggplot(visitors_top_3, aes(area, visitors)) + 
+  geom_point() +
+  geom_text(
+    data = label_data, aes(label = label),
+    size = 10, size.unit = "pt", hjust = 0
+  ) +
+  geom_smooth(method = "lm", se = FALSE) +
+  facet_wrap(vars(country)) + 
+  labs(
+    title = "Area vs. Visitors by Top Three Countries", 
+    x = "Area (in hectares)", 
+    y = "Visitors (in millions)"
+  )
+```
+
+
+**Discussion:** 
+
+By visualizing visitors vs. cost, I noticed most fairs clustered around the zero
+to five million range while still varying a lot in amount of visitors. The 
+distribution of visitors also has a right skewed distribution. After creating 
+the linear model and looking at the summary, although cost seems to have some 
+influence, the only statistically significant variable is area, with a 
+coefficient of 0.075 and a p-value of 0.00155. This means that there appears to
+be a positive relationship between area and visitors. 
+
+To discover this further, I decided to apply the linear model to only countries 
+that have the most amount of fairs, which are Belgium, France and the 
+United States. Between the three, France has the strongest relationship between 
+visitors and area, followed by Belgium and then the United States. Both Belgium 
+and France have pretty strong relationships, with R^2 being greater or equal to 
+0.8, compared to a weaker relationship for the United States. However, it is 
+important to note that the range of area is a lot wider for the United States
+compared to the other two countries. This suggests that other factors beyond 
+area are driving the attendance rate.  
+
+Overall, I discovered that area has the most influence on deciding the amount of
+visitors a world fair has. 
